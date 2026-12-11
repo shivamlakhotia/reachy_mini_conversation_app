@@ -5,6 +5,8 @@ Meshnet addresses (100.64.0.0/10) are not "private", so browsers opened on
 ``http://<robot-meshnet-ip>:7860`` are refused. The robot's campus Wi-Fi is also
 in 100.64.0.0/10, so we trust only an IPv4 currently assigned to a Meshnet
 interface (``REACHY_MESHNET_IFACES``, default ``nordlynx``), never the range.
+The origin's port (explicit, or 80/443 by scheme) must also be listed in
+``REACHY_MESHNET_ORIGIN_PORTS`` (comma list, default ``7860``).
 ``REACHY_EXTRA_TRUSTED_ORIGINS`` adds exact origins (scheme://host:port).
 """
 
@@ -27,6 +29,20 @@ _MARK = "_meshnet_origin_wrapped"
 
 def _env_list(name: str, default: str = "") -> list[str]:
     return [p.strip() for p in os.environ.get(name, default).split(",") if p.strip()]
+
+
+def _allowed_ports() -> set[int]:
+    ports: set[int] = set()
+    for item in _env_list("REACHY_MESHNET_ORIGIN_PORTS", "7860"):
+        try:
+            port = int(item)
+        except ValueError:
+            port = -1
+        if 0 < port < 65536:
+            ports.add(port)
+        else:
+            logger.debug("ignoring invalid REACHY_MESHNET_ORIGIN_PORTS entry: %r", item)
+    return ports
 
 
 def _own_meshnet_ips() -> set[ipaddress.IPv4Address]:
@@ -54,9 +70,10 @@ def is_own_meshnet_origin(origin: str) -> bool:
         if parts.scheme not in ("http", "https") or not parts.hostname:
             return False
         host = ipaddress.IPv4Address(parts.hostname)
+        port = parts.port or (443 if parts.scheme == "https" else 80)
     except ValueError:
         return False
-    if host not in _CGNAT:
+    if host not in _CGNAT or port not in _allowed_ports():
         return False
     try:
         return host in _own_meshnet_ips()

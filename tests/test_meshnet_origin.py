@@ -45,7 +45,7 @@ def test_bug_documented_before_install():
 def test_own_meshnet_origin_accepted():
     """Own meshnet origin accepted."""
     assert mo.is_own_meshnet_origin(OWN)
-    assert mo.is_own_meshnet_origin("https://100.92.7.82")
+    assert mo.is_own_meshnet_origin("https://100.92.7.82:7860")
 
 
 @pytest.mark.parametrize(
@@ -54,6 +54,10 @@ def test_own_meshnet_origin_accepted():
         "http://100.110.150.227:7860",  # wlan0 CGNAT, not Meshnet
         "http://8.8.8.8",
         "http://100.70.1.1:7860",  # other CGNAT
+        "http://100.92.7.82:8000",  # wrong port
+        "http://100.92.7.82",  # port 80
+        "https://100.92.7.82",  # port 443
+        "http://100.92.7.82:9999",
         "ftp://100.92.7.82",
         "tauri://100.92.7.82",
         "not a url",
@@ -173,3 +177,23 @@ def test_install_idempotent_in_middleware():
     first = middleware.is_trusted_origin
     mo.install_meshnet_origin_trust()
     assert middleware.is_trusted_origin is first
+
+
+def test_ports_env_and_invalid_entries(monkeypatch):
+    """REACHY_MESHNET_ORIGIN_PORTS overrides the default; bad entries are ignored."""
+    monkeypatch.setenv("REACHY_MESHNET_ORIGIN_PORTS", "8000, abc, 99999")
+    assert mo.is_own_meshnet_origin("http://100.92.7.82:8000")
+    assert not mo.is_own_meshnet_origin(OWN)
+    monkeypatch.setenv("REACHY_MESHNET_ORIGIN_PORTS", "80,443")
+    assert mo.is_own_meshnet_origin("http://100.92.7.82")
+    assert mo.is_own_meshnet_origin("https://100.92.7.82")
+
+
+def test_guard_middleware_refuses_other_port():
+    """The guard middleware still refuses the own Meshnet IP on another port."""
+    mo.install_meshnet_origin_trust()
+    with pytest.raises(WebSocketDisconnect):
+        with _guarded_client().websocket_connect(
+            "/rpc", headers={"origin": "http://100.92.7.82:8000", "host": "100.92.7.82:7860"}
+        ):
+            pass
