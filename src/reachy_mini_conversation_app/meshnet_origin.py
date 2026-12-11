@@ -11,6 +11,7 @@ interface (``REACHY_MESHNET_IFACES``, default ``nordlynx``), never the range.
 import os
 import socket
 import logging
+import importlib
 import ipaddress
 from typing import Callable
 from urllib.parse import urlsplit
@@ -64,16 +65,16 @@ def is_own_meshnet_origin(origin: str) -> bool:
         return False
 
 
-def install_meshnet_origin_trust() -> None:
-    """Extend reachy_mini's /rpc origin check. Idempotent; never raises."""
-    try:
-        from reachy_mini.apps import jsonrpc_server
+_PATCHED_MODULES = ("reachy_mini.apps.jsonrpc_server", "reachy_mini.daemon.app.middleware")
 
-        original: Callable[[str], bool] = jsonrpc_server.is_trusted_origin
+
+def _wrap_module(module_name: str) -> None:
+    """Wrap ``is_trusted_origin`` in one module; warn and return if it is missing."""
+    try:
+        module = importlib.import_module(module_name)
+        original: Callable[[str], bool] = module.is_trusted_origin
     except (ImportError, AttributeError):
-        logger.warning(
-            "Meshnet origin trust not installed: reachy_mini.apps.jsonrpc_server.is_trusted_origin not found"
-        )
+        logger.warning("Meshnet origin trust not installed in %s: is_trusted_origin not found", module_name)
         return
     if getattr(original, _MARK, False):
         return
@@ -82,14 +83,21 @@ def install_meshnet_origin_trust() -> None:
         if original(origin):
             return True
         if is_own_meshnet_origin(origin) or origin in _env_list("REACHY_EXTRA_TRUSTED_ORIGINS"):
-            logger.debug("/rpc origin accepted by Meshnet extension: %s", origin)
+            logger.debug("%s origin accepted by Meshnet extension: %s", module_name, origin)
             return True
         return False
 
     setattr(wrapper, _MARK, True)
     wrapper.original = original  # type: ignore[attr-defined]
-    jsonrpc_server.is_trusted_origin = wrapper
+    module.is_trusted_origin = wrapper
     logger.info(
-        "Installed Meshnet origin trust for /rpc (interfaces: %s)",
+        "Installed Meshnet origin trust in %s (interfaces: %s)",
+        module_name,
         ",".join(_env_list("REACHY_MESHNET_IFACES", "nordlynx")),
     )
+
+
+def install_meshnet_origin_trust() -> None:
+    """Extend reachy_mini's origin checks (/rpc handler and guard middleware). Idempotent; never raises."""
+    for name in _PATCHED_MODULES:
+        _wrap_module(name)

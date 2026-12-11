@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from reachy_mini.apps import jsonrpc_server
+from reachy_mini.daemon.app import middleware
 from reachy_mini_conversation_app import meshnet_origin as mo
 
 
@@ -22,6 +23,10 @@ def _isolate(monkeypatch):
     while hasattr(original, "original"):  # undo installs leaked by other tests
         original = original.original
     monkeypatch.setattr(jsonrpc_server, "is_trusted_origin", original)
+    mw_original = middleware.is_trusted_origin
+    while hasattr(mw_original, "original"):
+        mw_original = mw_original.original
+    monkeypatch.setattr(middleware, "is_trusted_origin", mw_original)
     addrs = {
         "nordlynx": [SimpleNamespace(family=socket.AF_INET, address="100.92.7.82")],
         "wlan0": [SimpleNamespace(family=socket.AF_INET, address="100.110.150.227")],
@@ -133,3 +138,38 @@ def test_websocket_accepted_after_install():
     with pytest.raises(WebSocketDisconnect):
         with _client().websocket_connect("/rpc", headers={"origin": "http://100.110.150.227:7860"}):
             pass
+
+
+def _guarded_client():
+    """Build a client the way reachy_mini's app.py does: guard middleware plus /rpc."""
+    app = FastAPI()
+    app.add_middleware(middleware.LocalNetworkGuardMiddleware)
+    jsonrpc_server.JsonRpcServer().mount(app)
+    return TestClient(app)
+
+
+def test_guard_middleware_refuses_before_install():
+    """Document that the guard middleware also rejects the Meshnet origin."""
+    with pytest.raises(WebSocketDisconnect):
+        with _guarded_client().websocket_connect("/rpc", headers={"origin": OWN, "host": "100.92.7.82:7860"}):
+            pass
+
+
+def test_guard_middleware_accepts_after_install():
+    """Both the middleware and the JSON-RPC server must accept the own Meshnet origin."""
+    mo.install_meshnet_origin_trust()
+    with _guarded_client().websocket_connect("/rpc", headers={"origin": OWN, "host": "100.92.7.82:7860"}):
+        pass
+    with pytest.raises(WebSocketDisconnect):
+        with _guarded_client().websocket_connect(
+            "/rpc", headers={"origin": "http://100.110.150.227:7860", "host": "100.92.7.82:7860"}
+        ):
+            pass
+
+
+def test_install_idempotent_in_middleware():
+    """Installing twice does not re-wrap the middleware check."""
+    mo.install_meshnet_origin_trust()
+    first = middleware.is_trusted_origin
+    mo.install_meshnet_origin_trust()
+    assert middleware.is_trusted_origin is first
