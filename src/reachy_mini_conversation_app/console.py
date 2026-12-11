@@ -46,6 +46,7 @@ from reachy_mini_conversation_app.rfid_routes import RfidController, register_rf
 from reachy_mini_conversation_app.memory_routes import register_memory_methods
 from reachy_mini_conversation_app.profile_store import canonical_profile_name
 from reachy_mini_conversation_app.vision_routes import register_vision_methods
+from reachy_mini_conversation_app.meshnet_origin import install_meshnet_origin_trust
 from reachy_mini_conversation_app.profile_voices import write_profile_voice_override
 from reachy_mini_conversation_app.settings_store import (
     AppSettings,
@@ -700,6 +701,7 @@ class LocalStream:
         # The single wire format both the local browser UI and remote WebRTC
         # clients use (the daemon relays it over the DataChannel). Notifications
         # (conversation.turn/phase/transcript/latency/activity) are pushed from activity.
+        install_meshnet_origin_trust()  # also accept this robot's own Meshnet IP as /rpc Origin
         rpc = JsonRpcServer()
 
         # SDK isn't marked py.typed, so mypy sees rpc.method as untyped; safe here.
